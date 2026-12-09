@@ -1,0 +1,19 @@
+# Build output
+build/
+dist/
+release/
+
+# Test scratch: classes, generated jars, isolated APPDATA copies, captured output
+test/classes/
+test/embedded/
+test/config/
+test/local/
+test/appdata/
+test/logs/
+*.out
+
+# Local compile-only jars cache
+libs/
+
+__pycache__/
+*.pyc

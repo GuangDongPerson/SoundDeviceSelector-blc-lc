@@ -1,0 +1,39 @@
+{
+  "id": "sound-device",
+  "name": "Sound Device Selector",
+  "version": "1.1.2",
+  "clients": ["blc", "lc"],
+  "description": "Picks the OpenAL output endpoint from chat with /snd, follows the Windows default endpoint on its own, and switches without reloading the game or the resource pack.",
+  "runtime": "agent",
+  "entry": "com.daoke.snddev.SoundDeviceAgent",
+  "configSource": "client",
+  "javaVersion": 8,
+  "launcherVersion": ">=2.0.0",
+  "requires": {
+    "required": { "chat-commands": ">=1.0.0" }
+  },
+  "settings": [
+    {
+      "key": "device",
+      "type": "text",
+      "label": { "zh-CN": "输出设备", "en": "Output device" },
+      "hint": {
+        "zh-CN": "留空表示跟随系统。游戏里用 /snd 选择会写进这里；改这里也会立刻生效。",
+        "en": "Empty means follow the system. Picking with /snd writes it here; editing here applies right away."
+      },
+      "placeholder": { "zh-CN": "跟随系统", "en": "Follow the system" },
+      "maxLength": 200,
+      "defaultValue": ""
+    },
+    {
+      "key": "autoFollow",
+      "type": "switch",
+      "label": { "zh-CN": "跟随系统变化", "en": "Follow system changes" },
+      "hint": {
+        "zh-CN": "仅在“输出设备”留空时生效：Windows 换默认设备后自动跟过去，不用再打指令。",
+        "en": "Only while the device is empty: follow when Windows moves its default endpoint, with no command needed."
+      },
+      "defaultValue": "true"
+    }
+  ]
+}

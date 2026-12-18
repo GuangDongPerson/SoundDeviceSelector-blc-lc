@@ -3,24 +3,18 @@ package com.daoke.snddev;
 import com.bridger.compat.Log;
 
 /**
- * Diagnostics, forwarded to {@code %LOCALAPPDATA%\BridgeTap\agent.log} through the core logger.
+ * Diagnostics, written through the core logger with the descriptor id as the explicit owner.
  *
- * <p>The spec puts plugin diagnostics in {@code agent.log} with the plugin id in front (§7.3) — that
- * file is what the launcher's log page tails, and it is the only place anyone looks when an
- * injection misbehaves. A private log file next to the plugin would just be a second place nobody
- * opens.
+ * <p>v2.2 §7.1 / §7.2 puts ordinary plugin diagnostics in
+ * {@code <pluginDir>\logs\plugin.log}, in one-line
+ * {@code <UTC timestamp> [sound-device] <LEVEL> <message>} form. The current core owns that file
+ * and mirrors the same line to {@code %LOCALAPPDATA%\Xelun\agent.log}.
  *
- * <p>Every line stays on one line: {@code agent.log} is read as a stream by the log page and by
- * {@code Select-String}, and a stack trace would break that.
- *
- * <p>The id goes into the message rather than through {@code Log.info(tag, message)}: only the core
- * shipped with the current launcher has that overload, and the one installed here (agent jar 1.0.0)
- * does not — calling it would turn every log line into a {@code NoSuchMethodError} on the client that
- * matters most. The result reads {@code [bridgetap] [sound-device] ...}: the first tag is core's
- * default, ours is second and is what to grep for.
+ * <p>The owner must be passed explicitly: the one-argument overload infers ownership from the
+ * caller's package, which would name this plugin {@code snddev} instead of its descriptor id.
  */
 public final class PluginLog {
-   private static final String TAG = "[sound-device] ";
+   private static final String OWNER = PluginPaths.ID;
    /** Keys already warned about; a failure that repeats every poll must not become a log flood. */
    private static final java.util.Set<String> SEEN =
          java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
@@ -29,11 +23,11 @@ public final class PluginLog {
    }
 
    public static void info(String message) {
-      Log.info(TAG + message);
+      Log.info(OWNER, message);
    }
 
    public static void warn(String message) {
-      Log.warn(TAG + message);
+      Log.warn(OWNER, message);
    }
 
    /**
@@ -45,12 +39,12 @@ public final class PluginLog {
     */
    public static void once(String key, String message) {
       if (SEEN.add(key)) {
-         Log.warn(TAG + message);
+         Log.warn(OWNER, message);
       }
    }
 
    public static void error(String message, Throwable cause) {
-      Log.warn(TAG + message + (cause == null ? "" : " | " + origin(cause)));
+      Log.warn(OWNER, message + (cause == null ? "" : " | " + origin(cause)));
    }
 
    /** {@code java.lang.Foo: message @ Class.method(Foo.java:12)} — enough to find the line. */

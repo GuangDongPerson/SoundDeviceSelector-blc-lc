@@ -1,38 +1,24 @@
 package com.daoke.snddev;
 
-import java.io.ByteArrayOutputStream;
-import java.io.OutputStreamWriter;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Properties;
 
 /**
  * {@code <plugin>/config.properties}, read by content and never by timestamp.
  *
- * <p>Two processes touch this file: the launcher when the settings page edits a field, and this
- * plugin when a device is picked from chat. Value changes are therefore detected by comparing the
- * bytes, not the mtime — the launcher rewrites the whole file, and a same-millisecond rewrite with a
- * preserved timestamp is exactly the case that makes an mtime comparison stop detecting changes
- * forever (spec §15.3.1).
- *
- * <p>Every write goes through a sibling temp file and a rename, and the bytes that were written are
- * remembered as "already seen" (§15.3.3). Otherwise the next poll would read our own write as an
- * external edit, apply it, and keep the reconcile loop awake for nothing.
- *
- * <p>Values are sanitised of {@code =}, {@code :} and newlines before they reach disk (§15.3.5) —
- * both readers split a line on the first separator, so a device name carrying one would come back
- * truncated. Device names in the wild do contain parentheses, dots and dashes, but a colon is
- * possible, and a half-read name is worse than a name that no longer matches exactly: the library
- * compares names with separators and whitespace folded away, so a sanitised name still resolves.
+ * <p>v2.2 §12.3 makes a third-party plugin's config launcher-owned and read-only: this class never
+ * writes it. Value changes are therefore detected by comparing the bytes, not the mtime — the
+ * launcher rewrites the whole file, and a same-millisecond rewrite with a preserved timestamp is
+ * exactly the case that makes an mtime comparison stop detecting changes forever (§15.3.1).
+ * Device choices made from chat live in {@link SelectionStore} under the plugin's own data/.
  */
 public final class ConfigFile {
    private final Path file;
-   /** Bytes last applied, ours or theirs; {@code null} until something has been read. */
+   /** Bytes last applied from the launcher-owned config; {@code null} until it has been read. */
    private byte[] applied;
 
    public ConfigFile(Path file) {
@@ -69,21 +55,6 @@ public final class ConfigFile {
       }
       applied = data;
       return true;
-   }
-
-   /**
-    * Marks bytes as already in effect, so a refresh does not treat our own write as a change.
-    *
-    * <p>It also applies them. The state a caller has just written is the state it wants, and going
-    * through the same parser is what keeps "what is on disk" and "what is in memory" one value
-    * instead of two that happen to agree — the mode this plugin had before, where a write updated
-    * the file and left the in-memory copy to whoever wrote it.
-    */
-   public void acknowledge(byte[] bytes) {
-      applied = bytes;
-      if (bytes != null) {
-         apply(bytes);
-      }
    }
 
    private boolean apply(byte[] data) {
@@ -132,59 +103,8 @@ public final class ConfigFile {
       }
    }
 
-   /**
-    * Writes the two declared keys and leaves everything else alone (§15.3.4: the launcher keeps keys
-    * it does not know about, so the plugin has to as well).
-    *
-    * @return the bytes that landed on disk, for {@link #acknowledge(byte[])}; {@code null} on failure
-    */
-   public static byte[] write(Path file, String device, boolean autoFollow) {
-      Properties props = new Properties();
-      byte[] existing = read(file);
-      if (existing != null) {
-         Properties loaded = parse(existing);
-         if (loaded != null) {
-            props = loaded;
-         }
-      }
-      props.setProperty("device", sanitise(device));
-      props.setProperty("autoFollow", String.valueOf(autoFollow));
-
-      ByteArrayOutputStream buffer = new ByteArrayOutputStream(512);
-      try {
-         Writer writer = new OutputStreamWriter(buffer, StandardCharsets.UTF_8);
-         try {
-            props.store(writer, "Sound Device Selector");
-         } finally {
-            writer.close();
-         }
-         byte[] bytes = buffer.toByteArray();
-         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-         Files.createDirectories(file.getParent());
-         Files.write(temp, bytes);
-         try {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING,
-                  StandardCopyOption.ATOMIC_MOVE);
-         } catch (Throwable atomicFailed) {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
-         }
-         return bytes;
-      } catch (Throwable t) {
-         PluginLog.warn("config write failed: " + t);
-         return null;
-      }
-   }
-
-   /** Replaces the characters both readers treat as a separator (§15.3.5). */
-   public static String sanitise(String value) {
-      if (value == null) {
-         return "";
-      }
-      StringBuilder out = new StringBuilder(value.length());
-      for (int i = 0; i < value.length(); i++) {
-         char ch = value.charAt(i);
-         out.append(ch == '=' || ch == ':' || ch == '\r' || ch == '\n' ? ' ' : ch);
-      }
-      return out.toString().trim();
+   /** Current config bytes, used only to tie a command selection to the config snapshot. */
+   public byte[] snapshot() {
+      return read(file);
    }
 }

@@ -113,9 +113,8 @@ def main():
 
     subprocess.run([tool(jdk, "javac"), "-nowarn", "-encoding", "UTF-8", "-cp", classpath,
                     "-d", OUT, os.path.join(HERE, "Harness.java")], check=True)
-    # The plugin logs through the core logger, which appends to the BridgeTap agent
-    # log and truncates the copy under .minecraft/logs. Both roots are redirected so a
-    # test run never touches the real ones.
+    # The core logger writes Xelun\plugin\sound-device\logs\plugin.log and mirrors it to
+    # Xelun\agent.log. Both roots are redirected so a test run never touches the real ones.
     env = dict(os.environ)
     env["LOCALAPPDATA"] = os.path.join(HERE, "local")
     env["APPDATA"] = os.path.join(HERE, "appdata")

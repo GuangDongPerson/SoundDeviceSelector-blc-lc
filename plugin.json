@@ -1,9 +1,12 @@
 {
   "id": "sound-device",
   "name": "Sound Device Selector",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "clients": ["blc", "lc"],
-  "description": "Picks the OpenAL output endpoint from chat with /snd, follows the Windows default endpoint on its own, and switches without reloading the game or the resource pack.",
+  "description": {
+    "zh-CN": "通过 /snd 在聊天栏选择 OpenAL 输出设备，自动跟随 Windows 默认设备，切换时无需重载游戏或资源包。",
+    "en": "Picks the OpenAL output endpoint from chat with /snd, follows the Windows default endpoint on its own, and switches without reloading the game or the resource pack."
+  },
   "runtime": "agent",
   "entry": "com.daoke.snddev.SoundDeviceAgent",
   "configSource": "client",
@@ -18,8 +21,8 @@
       "type": "text",
       "label": { "zh-CN": "输出设备", "en": "Output device" },
       "hint": {
-        "zh-CN": "留空表示跟随系统。游戏里用 /snd 选择会写进这里；改这里也会立刻生效。",
-        "en": "Empty means follow the system. Picking with /snd writes it here; editing here applies right away."
+        "zh-CN": "留空表示跟随系统。这里改完立刻生效，并会覆盖游戏里上一次的 /snd 选择；/snd 的选择也会跨重启保留。",
+        "en": "Empty means follow the system. Saving here applies right away and overrides the last /snd choice; /snd choices are also kept across restarts."
       },
       "placeholder": { "zh-CN": "跟随系统", "en": "Follow the system" },
       "maxLength": 200,

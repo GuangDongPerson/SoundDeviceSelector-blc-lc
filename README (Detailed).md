@@ -17,22 +17,26 @@ Minecraft 1.8.9 客户端（Badlion / Lunar）的音频输出设备插件。用�
 
 越界、无匹配、多义、设备已拔出、正在切换 —— 各有单独文案，**选择保持不变**。回复语言跟随游戏语言：游戏是中文回中文，其余回英文，游戏内改语言 1 秒内生效。
 
+`config.properties` 的 `device` / `autoFollow` 是启动器拥有的设置项：启动器写，插件只读。游戏里用 `/snd` 做的选择记在插件自己的 `data/selection.properties`，跨重启保留；在启动器设置页再次修改后，新设置优先。
+
 ## 安装
 
 ```
-%LOCALAPPDATA%\<launcher-product>\plugin\sound-device\
-    SoundDeviceSelector-1.1.2.jar
+%LOCALAPPDATA%\Xelun\plugin\sound-device\
+    SoundDeviceSelector-1.1.3.jar
     plugin.json          ← 描述符副本
     state.json           ← {"enabled":true}
-    config.properties    ← 插件自己写，不需要预置
+    config.properties    ← 启动器写，插件只读
+    data\selection.properties ← 插件记的 /snd 选择
+    logs\plugin.log      ← 插件自己的诊断
 ```
 
-`<launcher-product>` 是启动器的数据目录（本机是 `Xelun` 或 `BridgeTap`，取决于启动器版本）。放进目录后启动客户端，日志里应出现：
+启动客户端后，`%LOCALAPPDATA%\Xelun\plugin\sound-device\logs\plugin.log` 里应出现：
 
 ```
-[sound-device] starting (java 17…, dir …\plugin\sound-device, config=…\config.properties)
-[sound-device] bound: …Minecraft.mcSoundHandler -> …SoundManager.sndSystem
-[sound-device] chat language: zh_CN
+2026-11-29T15:10:00.000Z [sound-device] INFO starting (java 17…, dir …\plugin\sound-device, config=…\config.properties)
+2026-11-29T15:10:00.000Z [sound-device] INFO bound: …Minecraft.mcSoundHandler -> …SoundManager.sndSystem
+2026-11-29T15:10:00.000Z [sound-device] INFO chat language: zh_CN
 ```
 
 ## 构建
@@ -69,7 +73,7 @@ set BT_CORE=C:\work\BridgeTap-Compat\core\build\classes\java\main
 python build.py
 ```
 
-产出 `dist/SoundDeviceSelector-<version>.jar`。构建末尾会校验：`plugin.json` 在根、无 `com/bridger/` 泄漏、无 `module-info.class`、每个 class 的 major 不超 `javaVersion`、entry 类真的在包里、`settings` / `requires` 形状合规范、语言包键集合一致且键名全小写点分层。
+产出 `dist/SoundDeviceSelector-<version>.jar`。构建末尾会校验：`plugin.json` 在根、无 `com/bridger/` 泄漏、无 `module-info.class`、`javaVersion` 缺失或非法时按 8 降级、每个 class 的 major 不超声明值、entry 类真的在包里、可选 MANIFEST 入口若存在则指向真实类、`settings` / `requires` 形状合规范、语言包键集合一致且键名全小写点分层。
 
 ## 测试
 
@@ -102,7 +106,8 @@ src/agent/java/com/daoke/snddev/    插件本体（bootstrap 加载）
     DeviceLibrary*          由构建生成，库的字节
     GameLanguage            游戏语言探测
     Lang                    两张语言表 + 切换开关
-    ConfigFile              配置读写的字节比对与回填
+    ConfigFile              启动器配置只读与字节比对
+    SelectionStore          /snd 选择在 data/ 下的跨重启保存
 src/lib/java/com/daoke/snddev/library/
     DeviceLibrary           继承 paulscode 的实现，运行时定义
 src/lang/*.properties       语言包（构建时另生成一份进常量表）

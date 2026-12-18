@@ -344,6 +344,30 @@ def class_major(data):
     return struct.unpack(">H", data[6:8])[0]
 
 
+def descriptor_java_version(descriptor):
+    """v2.2 §3.4: a missing or non-positive-integer javaVersion degrades to Java 8.
+
+    It is a release recommendation, not an import gate. Keep the build usable for legacy
+    descriptors instead of making json.load/verify fail on an optional field.
+    """
+    value = descriptor.get("javaVersion")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 8
+    if value <= 0 or int(value) != value:
+        return 8
+    return int(value)
+
+
+def manifest_value(text, name):
+    """Read a MANIFEST.MF attribute, including its single-space continuation lines."""
+    unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    for line in re.split(r"\r?\n", unfolded):
+        key, sep, value = line.partition(":")
+        if sep and key.strip().lower() == name.lower():
+            return value.strip()
+    return None
+
+
 def build_jar(version, builtin_source):
     manifest = (
         "Manifest-Version: 1.0\r\n"
@@ -380,9 +404,8 @@ def build_jar(version, builtin_source):
 
 
 def verify(jar_path, declared_java):
-    limit = {8: 52, 17: 61, 21: 65}.get(declared_java)
-    if limit is None:
-        fail("unsupported javaVersion in descriptor: %r" % declared_java)
+    # JVM class major = JDK feature version + 44 (8 -> 52, 17 -> 61, 21 -> 65).
+    limit = declared_java + 44
     problems = []
     found_lib = False
     with zipfile.ZipFile(jar_path) as jar:
@@ -403,7 +426,7 @@ def verify(jar_path, declared_java):
             if name.endswith("DeviceLibraryBytes.class"):
                 found_lib = True
         descriptor = json.loads(jar.read("plugin.json").decode("utf-8"))
-        for field in ("name", "version", "javaVersion"):
+        for field in ("name", "version"):
             if field not in descriptor:
                 problems.append("descriptor missing " + field)
         entry = descriptor.get("entry")
@@ -412,6 +435,15 @@ def verify(jar_path, declared_java):
         elif entry.replace(".", "/") + ".class" not in names:
             # §13.2 #2: an Agent-Class that is not in the jar is the most common attach failure.
             problems.append("entry class is not in the jar: " + entry)
+        manifest_name = "META-INF/MANIFEST.MF"
+        if manifest_name in names:
+            manifest = jar.read(manifest_name).decode("utf-8", "replace")
+            for attr in ("Agent-Class", "Premain-Class"):
+                target = manifest_value(manifest, attr)
+                if target:
+                    target_class = target.split()[0].replace(".", "/") + ".class"
+                    if target_class not in names:
+                        problems.append("%s points at a missing class: %s" % (attr, target))
         problems.extend(descriptor_problems(descriptor))
         if len(names) != len(set(names)):
             problems.append("duplicate jar entries")
@@ -453,8 +485,11 @@ def descriptor_problems(descriptor):
                     problems.append("settings %s is a select with no options" % key)
                 if item.get("type") == "text" and item.get("maxLength", 0) > 200:
                     problems.append("settings %s maxLength above the 200 cap" % key)
-                if "label" not in item:
-                    problems.append("settings %s has no label" % key)
+    description = descriptor.get("description")
+    if isinstance(description, dict):
+        for locale in ("zh-CN", "en"):
+            if not isinstance(description.get(locale), str) or not description[locale].strip():
+                problems.append("description.%s is missing or empty" % locale)
     requires = descriptor.get("requires")
     if requires is not None:
         if not isinstance(requires, dict):
@@ -481,7 +516,7 @@ def descriptor_problems(descriptor):
 def main():
     descriptor = json.load(open(os.path.join(HERE, "plugin.json"), encoding="utf-8"))
     version = descriptor["version"]
-    declared_java = descriptor["javaVersion"]
+    declared_java = descriptor_java_version(descriptor)
 
     for path in (BUILD, DIST):
         shutil.rmtree(path, ignore_errors=True)

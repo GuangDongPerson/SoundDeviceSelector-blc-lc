@@ -40,11 +40,13 @@ public final class SoundService implements DeviceBackend {
    private final Object applyLock = new Object();
    private final Object bindLock = new Object();
    private final ConfigFile config;
+   private final SelectionStore selection;
    /** Set in {@link #bootstrap}; polled from two threads, so the command and the watcher agree. */
    private volatile Lang chatLang;
 
-   public SoundService(ConfigFile config) {
+   public SoundService(ConfigFile config, SelectionStore selection) {
       this.config = config;
+      this.selection = selection;
    }
 
    private volatile ClassLoader gameLoader;
@@ -204,6 +206,9 @@ public final class SoundService implements DeviceBackend {
       if (!config.refresh()) {
          return;
       }
+      // v2.2 §12.3: the launcher owns config.properties. A real launcher-side edit also
+      // supersedes any /snd selection kept under data/.
+      selection.clear();
       if (!same(before, DeviceState.device())) {
          PluginLog.info("config: device " + label(before) + " -> " + label(DeviceState.device()));
          if (!switching) {
@@ -295,7 +300,11 @@ public final class SoundService implements DeviceBackend {
                long micros = (System.nanoTime() - started) / 1000L;
                String openError = DeviceState.takeOpenError();
                if (ok && openError == null) {
-                  save(target);
+                  if (observer != null) {
+                     // config.properties is read-only for a third-party plugin; keeping /snd
+                     // choices in data/ preserves the old persistence without crossing that line.
+                     selection.remember(target, config.snapshot());
+                  }
                   lastFailure = null;
                   PluginLog.info("switch ok: " + label(target)
                         + " — client thread spent " + (micros / 1000.0) + " ms");
@@ -993,7 +1002,7 @@ public final class SoundService implements DeviceBackend {
       }
    }
 
-   // ------------------------------------------------------------------ persistence
+   // ------------------------------------------------------------------ config reading
 
    /**
     * Reads the settings file once.
@@ -1007,23 +1016,6 @@ public final class SoundService implements DeviceBackend {
       ConfigFile config = new ConfigFile(file);
       boolean applied = config.refresh();
       PluginLog.info("config=" + file + " (" + (applied ? "loaded" : "absent or unchanged") + ")");
-   }
-
-   private void save(String device) {
-      byte[] written = ConfigFile.write(config.path(), device, DeviceState.autoFollow());
-      if (written != null) {
-         config.acknowledge(written);
-      }
-   }
-
-   /**
-    * The write itself, without the service. Public because it is the one piece of persistence that
-    * can be exercised without a client.
-    *
-    * @return the bytes that reached disk, or {@code null} if the write failed
-    */
-   public static byte[] persist(Path file, String device, boolean autoFollow) {
-      return ConfigFile.write(file, device, autoFollow);
    }
 
    // ------------------------------------------------------------------ helpers

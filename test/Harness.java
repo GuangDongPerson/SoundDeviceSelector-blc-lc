@@ -5,12 +5,16 @@ import com.daoke.snddev.DeviceState;
 import com.daoke.snddev.GameLanguage;
 import com.daoke.snddev.Lang;
 import com.daoke.snddev.LibraryDefinition;
+import com.daoke.snddev.PluginLog;
+import com.daoke.snddev.PluginPaths;
+import com.daoke.snddev.SelectionStore;
 import com.daoke.snddev.SoundService;
 import com.daoke.snddev.SoundDeviceCommand;
 
 import java.io.File;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Paths;
@@ -38,7 +42,9 @@ public final class Harness {
          languageTests();
          watcherTests();
          loaderTests();
+         layoutTests();
          configTests();
+         selectionTests();
          audioTests();
          System.out.println("ALL PASS (" + checks + " checks)");
       } catch (Throwable failure) {
@@ -255,9 +261,50 @@ public final class Harness {
 
    // ------------------------------------------------------------------ config
 
+   private static void layoutTests() throws Exception {
+      Path expected = Paths.get(System.getenv("LOCALAPPDATA"), "Xelun", "plugin", "sound-device")
+            .toAbsolutePath().normalize();
+      check(PluginPaths.pluginDir().toAbsolutePath().normalize().equals(expected),
+            "plugin root is derived from the stable Xelun plugin path");
+      check(PluginPaths.selectionFile().equals(PluginPaths.dataDir().resolve("selection.properties")),
+            "command selection is stored under data/");
+
+      Path log = PluginPaths.pluginDir().resolve("logs").resolve("plugin.log");
+      Files.deleteIfExists(log);
+      PluginLog.info("log probe");
+      check(Files.isRegularFile(log), "plugin log is written to logs/plugin.log");
+      List<String> lines = Files.readAllLines(log, java.nio.charset.StandardCharsets.UTF_8);
+      String last = lines.get(lines.size() - 1);
+      check(last.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"
+            + " \\[sound-device\\] INFO log probe$"),
+            "plugin log has a UTC stamp and the descriptor id as owner");
+      Path aggregate = Paths.get(System.getenv("LOCALAPPDATA"), "Xelun", "agent.log");
+      List<String> mirrored = Files.readAllLines(aggregate, java.nio.charset.StandardCharsets.UTF_8);
+      check(last.equals(mirrored.get(mirrored.size() - 1)),
+            "the same line is mirrored to the aggregate agent.log");
+      System.out.println("layout tests done");
+   }
+
+   private static void writeConfig(Path file, String device, boolean autoFollow) throws Exception {
+      Properties props = new Properties();
+      props.setProperty("device", device == null ? "" : device);
+      props.setProperty("autoFollow", String.valueOf(autoFollow));
+      writeProperties(file, props);
+   }
+
+   private static void writeProperties(Path file, Properties props) throws Exception {
+      Files.createDirectories(file.getParent());
+      java.io.Writer writer = Files.newBufferedWriter(file, java.nio.charset.StandardCharsets.UTF_8);
+      try {
+         props.store(writer, null);
+      } finally {
+         writer.close();
+      }
+   }
+
    private static void configTests() throws Exception {
-      java.nio.file.Path dir = Paths.get("test", "config");
-      java.nio.file.Path file = dir.resolve("config.properties");
+      Path dir = Paths.get("test", "config");
+      Path file = dir.resolve("config.properties");
       Files.deleteIfExists(file);
       Files.createDirectories(dir);
 
@@ -267,71 +314,79 @@ public final class Harness {
       SoundService.loadConfig(file);
       check(DeviceState.device().equals("sentinel"), "missing file leaves the state alone");
 
-      SoundService.persist(file, "扬声器 (Realtek(R) Audio)", false);
-      check(Files.isRegularFile(file), "config.properties written");
+      writeConfig(file, "扬声器 (Realtek(R) Audio)", false);
       SoundService.loadConfig(file);
-      check("扬声器 (Realtek(R) Audio)".equals(DeviceState.device()), "device round-trips");
-      check(!DeviceState.autoFollow(), "autoFollow round-trips");
+      check("扬声器 (Realtek(R) Audio)".equals(DeviceState.device()), "launcher device is read");
+      check(!DeviceState.autoFollow(), "launcher autoFollow is read");
 
       // An empty value is how follow-the-system is stored, so it must load back as null.
-      SoundService.persist(file, null, true);
+      writeConfig(file, null, true);
       SoundService.loadConfig(file);
       check(DeviceState.device() == null, "empty device loads as follow-system");
       check(DeviceState.autoFollow(), "autoFollow back on");
 
-      // Read-modify-write: a key this version does not know about must survive.
+      // Unknown keys from another build are ignored rather than making the file unreadable.
       Properties extra = new Properties();
-      extra.setProperty("device", "");
+      extra.setProperty("device", "VG27AQL3A (NVIDIA High Definition Audio)");
+      extra.setProperty("autoFollow", "true");
       extra.setProperty("fromNewerBuild", "keep-me");
-      java.io.Writer writer = Files.newBufferedWriter(file, java.nio.charset.StandardCharsets.UTF_8);
-      try {
-         extra.store(writer, null);
-      } finally {
-         writer.close();
-      }
-      SoundService.persist(file, "VG27AQL3A (NVIDIA High Definition Audio)", true);
-      Properties back = new Properties();
-      java.io.Reader reader = Files.newBufferedReader(file, java.nio.charset.StandardCharsets.UTF_8);
-      try {
-         back.load(reader);
-      } finally {
-         reader.close();
-      }
-      check("keep-me".equals(back.getProperty("fromNewerBuild")), "unknown keys survive a write");
-      check(back.getProperty("device").contains("VG27AQL3A"), "device written back");
-      check(!Files.exists(dir.resolve("config.properties.tmp")), "temp file renamed away");
+      writeProperties(file, extra);
+      SoundService.loadConfig(file);
+      check(DeviceState.device().contains("VG27AQL3A"), "known keys still load beside unknown keys");
 
       // --- the watcher: content, not timestamp (spec 15.3.1 / 15.3.3) -----------------------------
-      java.nio.file.Path watched = dir.resolve("watched.properties");
+      Path watched = dir.resolve("watched.properties");
       Files.deleteIfExists(watched);
       DeviceState.setDevice(null);
       DeviceState.setAutoFollow(true);
       ConfigFile config = new ConfigFile(watched);
       check(!config.refresh(), "a missing file is not a change on a fresh reader");
 
-      ConfigFile.write(watched, "扬声器 (Realtek(R) Audio)", true);
-      check(config.refresh(), "someone else's write is seen");
-      check("扬声器 (Realtek(R) Audio)".equals(DeviceState.device()), "their device is applied");
+      writeConfig(watched, "扬声器 (Realtek(R) Audio)", true);
+      byte[] snapshot = Files.readAllBytes(watched);
+      check(config.refresh(), "a launcher write is seen");
+      check("扬声器 (Realtek(R) Audio)".equals(DeviceState.device()), "the launcher device is applied");
+      check(Arrays.equals(config.snapshot(), snapshot), "snapshot matches the current config bytes");
       check(!config.refresh(), "the same bytes are not a change a second time");
 
-      byte[] mine = ConfigFile.write(watched, null, true);
-      check(mine != null, "write reports the bytes it stored");
-      config.acknowledge(mine);
-      check(!config.refresh(), "our own write is not mistaken for an external edit");
-      check(DeviceState.device() == null, "acknowledged write keeps follow-system");
-
-      // Values are folded before they hit disk: both readers split a line on the first separator.
-      byte[] odd = ConfigFile.write(watched, "扬声器: 主 = 输出", false);
-      String text = new String(odd, java.nio.charset.StandardCharsets.UTF_8);
-      check(!text.contains("扬声器:"), "colon replaced before writing");
-      check(!text.contains("主 ="), "equals replaced before writing");
-      config.acknowledge(odd);
+      writeConfig(watched, null, true);
+      check(config.refresh(), "another launcher edit is seen");
+      check(DeviceState.device() == null && DeviceState.autoFollow(), "empty device becomes follow-system");
 
       Files.delete(watched);
       check(config.refresh(), "a deleted file is a change");
       check(DeviceState.device() == null && DeviceState.autoFollow(), "deleted file means defaults");
 
       System.out.println("config tests done");
+   }
+
+   private static void selectionTests() throws Exception {
+      Path file = Paths.get("test", "data", "selection.properties");
+      Files.deleteIfExists(file);
+      SelectionStore store = new SelectionStore(file);
+      byte[] snapshot = "device=\nautoFollow=true\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+      DeviceState.setDevice("sentinel");
+      check(!store.restore(snapshot), "no command selection leaves the launcher value alone");
+      check("sentinel".equals(DeviceState.device()), "missing selection does not change state");
+
+      store.remember("扬声器 (Realtek(R) Audio)", snapshot);
+      check(Files.isRegularFile(file), "command selection is stored in data/");
+      DeviceState.setDevice(null);
+      check(store.restore(snapshot), "matching command selection is restored across restart");
+      check("扬声器 (Realtek(R) Audio)".equals(DeviceState.device()), "restored device matches");
+
+      byte[] changed = "device=Other\nautoFollow=true\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      DeviceState.setDevice("launcher value");
+      check(!store.restore(changed), "a changed launcher config outranks the old command selection");
+      check("launcher value".equals(DeviceState.device()), "launcher value is untouched");
+      check(!Files.exists(file), "stale command selection is cleared");
+
+      store.remember(null, changed);
+      DeviceState.setDevice("sentinel");
+      check(store.restore(changed) && DeviceState.device() == null,
+            "an explicit follow-system selection is restored too");
+      System.out.println("selection tests done");
    }
 
    private static List<String> run(SoundDeviceCommand command, String[] args) {
